@@ -37,6 +37,7 @@
 !/checkin-export.js
 !/checkin-forecast.js
 !/checkin-roles.js
+!/checkin-prefill.js
 !/checkin-dashboard.js
 !/checkin-report.js
 !/checkin-scanner.js

@@ -263,6 +263,7 @@ dialog::backdrop{background:rgba(10,18,32,.45)}
 import { checkinWindow, TEST_CAP } from '/checkin-window.js';
 import { effectiveRole, can, roleLabel } from '/checkin-roles.js';
 import { initTheme } from '/checkin-theme.js';
+import { PREFILL_KEYS, parsePrefill, venueLine, stashPrefill, takePrefill, clearPrefill } from '/checkin-prefill.js';
 initTheme();
 
 const SUPABASE_URL = 'https://sawekpguemzvuvvulfbc.supabase.co';
@@ -283,6 +284,19 @@ function pwFlag(op) {
 }
 if (NEEDS_PASSWORD_HASH) pwFlag('set');
 const NEEDS_PASSWORD = NEEDS_PASSWORD_HASH || pwFlag('get');
+// Event details from a handoff link (?name=&date=&venue=&city=&attendees=).
+// Stashed so they survive sign-up and email confirmation, then taken out of
+// the address bar so a reload does not bring the dialog back.
+{
+  const qs = new URLSearchParams(location.search);
+  if (PREFILL_KEYS.some(k => qs.has(k))) {
+    const p = parsePrefill(qs);
+    if (p) stashPrefill(p);
+    for (const k of PREFILL_KEYS) qs.delete(k);
+    const rest = qs.toString();
+    history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+  }
+}
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const $ = (id) => document.getElementById(id);
 let ME = null, MY_ROLE = null, MY_NAME = '', PRICE_OK = false, ACCOUNT_IS_COMP = false, COMP_GRANTED = false, createdId = null;
@@ -333,7 +347,7 @@ function navUser(text, withSignOut) {
     acct.onclick = openAccount;
     nav.appendChild(acct);
     const out = el('button', 'link', 'Sign out');
-    out.onclick = async () => { pwFlag('clear'); await cdAuth.signOut(sb); location.href = '/checkin'; };
+    out.onclick = async () => { pwFlag('clear'); clearPrefill(); await cdAuth.signOut(sb); location.href = '/checkin'; };
     nav.appendChild(out);
   }
 }
@@ -515,6 +529,9 @@ async function enter(user) {
   if (compErr) console.error('checkin home: comp check failed', compErr.message);
   COMP_GRANTED = comp === true;
   await loadEvents();
+  // Opens the dialog only; nothing is saved until Create event is pressed.
+  const pre = takePrefill();
+  if (pre) { clearPrefill(); if (!$('new-btn').hidden) openNew(pre); }
 }
 
 function stateOf(r) {
@@ -587,7 +604,7 @@ $('ac-all').onclick = async () => {
   busy($('ac-all'), true, 'Signing out…');
   const { error } = await cdAuth.signOut(sb, { scope: 'global' });
   if (error) { busy($('ac-all'), false, 'Sign out on all devices'); $('ac-err').textContent = cdAuth.message(error); return; }
-  pwFlag('clear'); location.href = '/checkin';
+  pwFlag('clear'); clearPrefill(); location.href = '/checkin';
 };
 
 function card(r) {
@@ -666,11 +683,20 @@ function fillTimezones() {
   const sel = $('ne-tz'); sel.replaceChildren();
   for (const z of zones) { const o = el('option', null, z.replace(/_/g, ' ')); o.value = z; if (z === here) o.selected = true; sel.appendChild(o); }
 }
-$('new-btn').onclick = () => {
+function openNew(pre) {
   createdId = null; busy($('ne-save'), false, 'Create event');
-  $('ne-sub').textContent = ACCOUNT_IS_COMP ? 'Check-in is included with your account.' : 'Starts in free test mode.';
+  let sub = ACCOUNT_IS_COMP ? 'Check-in is included with your account.' : 'Starts in free test mode.';
+  if (pre) {
+    // .value only: these came from a link and are never parsed as HTML.
+    if (pre.name) $('ne-name').value = pre.name;
+    if (pre.date) $('ne-date').value = pre.date;
+    if (pre.venue || pre.city) $('ne-venue').value = venueLine(pre);
+    sub += ' Filled in from the link you followed' + (pre.attendees ? ', for about ' + pre.attendees + ' attendees' : '') + '. Check the details, then create the event.';
+  }
+  $('ne-sub').textContent = sub;
   fillTimezones(); $('ne-err').textContent = ''; $('dlg-new').showModal();
-};
+}
+$('new-btn').onclick = () => openNew(null);
 $('ne-cancel').onclick = () => $('dlg-new').close();
 // Closing after a half-finished create: show the new event's card so it can be set up from there.
 $('dlg-new').addEventListener('close', () => { if (createdId) loadEvents(); });
